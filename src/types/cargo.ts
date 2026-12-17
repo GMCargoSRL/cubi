@@ -116,10 +116,24 @@ export interface CargoItem {
   color?: string;
 }
 
-export interface PlacedItem extends CargoItem {
+export interface PlacedItem {
+  id?: string;
   itemId: string;
   uid?: string;
-  placed: boolean;
+  label?: string;
+  quantity?: number;
+  exporter?: string;
+  code?: string;
+  type?: CargoType;
+  packagingCode?: number;
+  length: number;
+  width: number;
+  height: number;
+  diameter?: number;
+  weight: number;
+  stackable?: boolean;
+  color?: string;
+  placed?: boolean;
   x: number;
   y: number;
   z: number;
@@ -130,12 +144,15 @@ export interface PlacedItem extends CargoItem {
 
 export interface PackResult {
   placed: PlacedItem[];
-  unplaced: CargoItem[];
+  unplaced?: CargoItem[];
   unplacedCount: number;
-  usedVolume: number;
-  totalVolume: number;
-  usedWeight: number;
-  maxWeight: number;
+  usedVolume?: number;
+  usedVolumePct?: number;
+  totalVolume?: number;
+  usedWeight?: number;
+  totalWeight?: number;
+  overWeight?: boolean;
+  maxWeight?: number;
 }
 
 export interface TruckTab {
@@ -160,14 +177,14 @@ export const VEHICLE_PRESETS: Record<
   furgon: {
     name: 'Furgón / Sider',
     dimensions: {
-      length: 1360,
-      width: 245,
+      length: 1450,
+      width: 250,
       height: 270,
-      maxWeight: 26000,
+      maxWeight: 25000,
     },
   },
   carreta: {
-    name: 'Carreta (Baranda + Arcos/Lona)',
+    name: 'Carreta',
     dimensions: {
       length: 1450,
       width: 250,
@@ -176,12 +193,12 @@ export const VEHICLE_PRESETS: Record<
     },
   },
   ford915: {
-    name: 'Ford 915 (Rígido)',
+    name: 'Ford 915',
     dimensions: {
-      length: 620,
-      width: 230,
-      height: 230,
-      maxWeight: 6000,
+      length: 550,
+      width: 240,
+      height: 260,
+      maxWeight: 2300,
     },
   },
 };
