@@ -52,6 +52,7 @@ function isIgnoredLabel(text: string): boolean {
   if (
     !upper ||
     upper === 'M3' ||
+    upper === 'M³' ||
     upper.startsWith('TOTAL') ||
     upper === 'LARGO' ||
     upper === 'ANCHO' ||
@@ -60,6 +61,7 @@ function isIgnoredLabel(text: string): boolean {
     upper === 'DIÁMETRO' ||
     upper === 'KG' ||
     upper === 'UNIDAD' ||
+    upper === 'MEDIDAS' ||
     upper.startsWith('LARGO ') ||
     upper.startsWith('ANCHO ') ||
     upper.startsWith('ALTO ')
@@ -95,7 +97,7 @@ function findHeaderBlocksInRow(row: unknown[]): BlockColumns[] {
       let kgCol = -1;
       let qtyCol = -1;
 
-      for (let j = lCol + 1; j <= Math.min(normalized.length - 1, lCol + 5); j++) {
+      for (let j = lCol + 1; j <= Math.min(normalized.length - 1, lCol + 6); j++) {
         if (
           wCol === -1 &&
           (normalized[j] === 'ANCHO' ||
@@ -110,7 +112,7 @@ function findHeaderBlocksInRow(row: unknown[]): BlockColumns[] {
         }
       }
 
-      for (let k = lCol - 1; k >= Math.max(0, lCol - 3); k--) {
+      for (let k = lCol - 1; k >= Math.max(0, lCol - 4); k--) {
         if (
           normalized[k].includes('PALLET') ||
           normalized[k].includes('PALETA') ||
@@ -140,10 +142,10 @@ function detectExporterNearRow(
   headerRowIdx: number,
   blockStartCol: number
 ): string | null {
-  const searchStart = Math.max(0, headerRowIdx - 6);
+  const searchStart = Math.max(0, headerRowIdx - 8);
   for (let r = headerRowIdx - 1; r >= searchStart; r--) {
     const row = rows[r] || [];
-    const minC = Math.max(0, blockStartCol - 4);
+    const minC = Math.max(0, blockStartCol - 5);
     const maxC = Math.min(row.length - 1, blockStartCol + 4);
 
     for (let c = minC; c <= maxC; c++) {
@@ -171,129 +173,152 @@ export async function parseConsolidadoExcel(file: File): Promise<CargoUnit[]> {
   const allUnits: CargoUnit[] = [];
   let seq = 0;
 
+  const ensureExporter = (name: string) => {
+    const clean = name.trim() || 'EXPORTADOR SIN NOMBRE';
+    if (!colorMap.has(clean)) {
+      colorMap.set(clean, EXPORTER_COLORS[colorMap.size % EXPORTER_COLORS.length]);
+    }
+    return clean;
+  };
+
   for (const sheetName of workbook.SheetNames) {
     const sheet = workbook.Sheets[sheetName];
     const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: '' });
 
+    const initialBlocks: { headerRow: number; block: BlockColumns }[] = [];
     for (let r = 0; r < rows.length; r++) {
-      const row = rows[r] || [];
-      const blocks = findHeaderBlocksInRow(row);
-      if (!blocks.length) continue;
+      const blocks = findHeaderBlocksInRow(rows[r] || []);
+      for (const b of blocks) {
+        const alreadyCovered = initialBlocks.some(
+          (item) => Math.abs(item.block.lCol - b.lCol) <= 1 && r > item.headerRow
+        );
+        if (!alreadyCovered) {
+          initialBlocks.push({ headerRow: r, block: b });
+        }
+      }
+    }
 
-      for (const block of blocks) {
-        const anchorCol = block.qtyCol !== -1 ? block.qtyCol : block.lCol;
-        let currentExporter =
-          detectExporterNearRow(rows, r, anchorCol) || 'EXPORTADOR SIN NOMBRE';
+    for (const { headerRow, block } of initialBlocks) {
+      const headerRowData = rows[headerRow] || [];
+      const anchorCol = block.qtyCol !== -1 ? block.qtyCol : block.lCol;
+      let currentExporter = ensureExporter(
+        detectExporterNearRow(rows, headerRow, anchorCol) || 'EXPORTADOR SIN NOMBRE'
+      );
 
-        if (!colorMap.has(currentExporter)) {
-          colorMap.set(
-            currentExporter,
-            EXPORTER_COLORS[colorMap.size % EXPORTER_COLORS.length]
-          );
+      let currentPackaging =
+        block.qtyCol !== -1
+          ? resolveCargoTypeFromText(String(headerRowData[block.qtyCol] ?? ''))
+          : { type: 'paleta' as CargoType, code: 3 };
+
+      for (let nr = headerRow + 1; nr < rows.length; nr++) {
+        const dataRow = rows[nr] || [];
+        const rowBlocks = findHeaderBlocksInRow(dataRow);
+        const matchingSubBlock = rowBlocks.find((sb) => Math.abs(sb.lCol - block.lCol) <= 1);
+
+        if (matchingSubBlock) {
+          if (matchingSubBlock.qtyCol !== -1) {
+            const subKind = String(dataRow[matchingSubBlock.qtyCol] ?? '').trim();
+            if (subKind) {
+              currentPackaging = resolveCargoTypeFromText(subKind);
+            }
+          }
+          const nearExp = detectExporterNearRow(rows, nr, anchorCol);
+          if (nearExp) {
+            currentExporter = ensureExporter(nearExp);
+          }
+          continue;
         }
 
-        let currentPackaging =
-          block.qtyCol !== -1
-            ? resolveCargoTypeFromText(String(row[block.qtyCol] ?? ''))
-            : { type: 'paleta' as CargoType, code: 3 };
+        const checkCols = [
+          block.lCol - 3,
+          block.lCol - 2,
+          block.lCol - 1,
+          block.lCol,
+        ].filter((idx) => idx >= 0 && idx < dataRow.length);
 
-        for (let nr = r + 1; nr < rows.length; nr++) {
-          const dataRow = rows[nr] || [];
-          const nextBlocks = findHeaderBlocksInRow(dataRow);
-          if (nextBlocks.length > 0) break;
+        let isTotalRow = false;
+        for (const cIdx of checkCols) {
+          const cellText = String(dataRow[cIdx] ?? '').trim();
+          if (!cellText) continue;
+          if (cellText.toUpperCase().startsWith('TOTAL')) {
+            isTotalRow = true;
+            continue;
+          }
+          if (
+            cIdx < block.lCol &&
+            !isIgnoredLabel(cellText) &&
+            Number.isNaN(parseNum(cellText))
+          ) {
+            currentExporter = ensureExporter(cellText);
+          }
+        }
 
-          const checkCols = [
-            block.lCol - 3,
-            block.lCol - 2,
-            block.lCol - 1,
-            block.lCol,
-          ].filter((idx) => idx >= 0 && idx < dataRow.length);
-
-          let hitTotal = false;
-          for (const cIdx of checkCols) {
-            const cellText = String(dataRow[cIdx] ?? '').trim();
-            if (!cellText) continue;
-            if (cellText.toUpperCase().startsWith('TOTAL')) {
-              hitTotal = true;
-              break;
-            }
+        if (block.qtyCol !== -1) {
+          const rawKind = String(dataRow[block.qtyCol] ?? '').trim();
+          if (rawKind && Number.isNaN(parseNum(rawKind))) {
+            const upperKind = rawKind.toUpperCase();
             if (
-              cIdx < block.lCol &&
-              !isIgnoredLabel(cellText) &&
-              Number.isNaN(parseNum(cellText))
+              upperKind.includes('PALLET') ||
+              upperKind.includes('BULTO') ||
+              CUSTOMS_PACKAGING_OPTIONS.some((o) => upperKind.includes(o.label))
             ) {
-              currentExporter = cellText;
-              if (!colorMap.has(currentExporter)) {
-                colorMap.set(
-                  currentExporter,
-                  EXPORTER_COLORS[colorMap.size % EXPORTER_COLORS.length]
-                );
-              }
+              currentPackaging = resolveCargoTypeFromText(rawKind);
             }
           }
-          if (hitTotal) continue;
+        }
 
-          if (block.qtyCol !== -1) {
-            const rawKind = String(dataRow[block.qtyCol] ?? '').trim();
-            if (rawKind && Number.isNaN(parseNum(rawKind))) {
-              const upperKind = rawKind.toUpperCase();
-              if (
-                upperKind.includes('PALLET') ||
-                upperKind.includes('BULTO') ||
-                CUSTOMS_PACKAGING_OPTIONS.some((o) => upperKind.includes(o.label))
-              ) {
-                currentPackaging = resolveCargoTypeFromText(rawKind);
-              }
-            }
-          }
+        const lVal = parseNum(dataRow[block.lCol]);
+        const wVal = parseNum(dataRow[block.wCol]);
 
-          const lVal = parseNum(dataRow[block.lCol]);
-          const wVal = parseNum(dataRow[block.wCol]);
+        // Si es fila TOTALES pero NO tiene largo ni ancho, se omite.
+        // Si TIENE largo y ancho (ej. exportador de 1 solo pallet como MOZAIK o MUSTAD), se importa.
+        if (isTotalRow && (Number.isNaN(lVal) || Number.isNaN(wVal) || lVal <= 0 || wVal <= 0)) {
+          continue;
+        }
 
-          if (!Number.isNaN(lVal) && !Number.isNaN(wVal) && lVal >= 0 && wVal >= 0) {
-            const hVal = block.hCol !== -1 ? parseNum(dataRow[block.hCol]) : NaN;
-            const kgVal = block.kgCol !== -1 ? parseNum(dataRow[block.kgCol]) : NaN;
-            const qtyVal = block.qtyCol !== -1 ? parseNum(dataRow[block.qtyCol]) : NaN;
+        if (!Number.isNaN(lVal) && !Number.isNaN(wVal) && lVal > 0 && wVal > 0) {
+          const hVal = block.hCol !== -1 ? parseNum(dataRow[block.hCol]) : NaN;
+          const kgVal = block.kgCol !== -1 ? parseNum(dataRow[block.kgCol]) : NaN;
+          const qtyVal = block.qtyCol !== -1 ? parseNum(dataRow[block.qtyCol]) : NaN;
 
-            const lengthCm = toCm(lVal);
-            const cylindrical = isCylindricalCargoType(currentPackaging.type);
+          const lengthCm = toCm(lVal);
+          const cylindrical = isCylindricalCargoType(currentPackaging.type);
 
-            const diameterCm = cylindrical ? toCm(wVal) : undefined;
-            const widthCm = cylindrical ? toCm(wVal) : toCm(wVal);
-            const heightCm = cylindrical
-              ? toCm(wVal)
-              : !Number.isNaN(hVal) && hVal >= 0
-                ? toCm(hVal)
-                : 100;
+          const diameterCm = cylindrical ? toCm(wVal) : undefined;
+          const widthCm = toCm(wVal);
+          const heightCm = cylindrical
+            ? toCm(wVal)
+            : !Number.isNaN(hVal) && hVal >= 0
+              ? toCm(hVal)
+              : 100;
 
-            const weightKg = !Number.isNaN(kgVal) ? Number(kgVal.toFixed(3)) : 0;
-            const qty = !Number.isNaN(qtyVal) && qtyVal > 0 ? Math.floor(qtyVal) : 1;
-            const color = colorMap.get(currentExporter)!;
+          const weightKg = !Number.isNaN(kgVal) ? Number(kgVal.toFixed(3)) : 0;
+          const qty = !Number.isNaN(qtyVal) && qtyVal > 0 ? Math.floor(qtyVal) : 1;
+          const color = colorMap.get(currentExporter)!;
 
-            for (let q = 0; q < qty; q++) {
-              seq += 1;
-              const nextIdx = (countMap.get(currentExporter) || 0) + 1;
-              countMap.set(currentExporter, nextIdx);
+          for (let q = 0; q < qty; q++) {
+            seq += 1;
+            const nextIdx = (countMap.get(currentExporter) || 0) + 1;
+            countMap.set(currentExporter, nextIdx);
 
-              allUnits.push({
-                uid: `xls-${seq}-${nextIdx}`,
-                exporter: currentExporter,
-                code: formatPackageCode(nextIdx),
-                type: currentPackaging.type,
-                packagingCode: currentPackaging.code,
-                length: lengthCm,
-                width: widthCm,
-                height: heightCm,
-                diameter: diameterCm,
-                weight: weightKg,
-                stackable: true,
-                color,
-                placed: false,
-                x: 0,
-                y: 0,
-                z: 0,
-              });
-            }
+            allUnits.push({
+              uid: `xls-${seq}-${nextIdx}`,
+              exporter: currentExporter,
+              code: formatPackageCode(nextIdx),
+              type: currentPackaging.type,
+              packagingCode: currentPackaging.code,
+              length: lengthCm,
+              width: widthCm,
+              height: heightCm,
+              diameter: diameterCm,
+              weight: weightKg,
+              stackable: true,
+              color,
+              placed: false,
+              x: 0,
+              y: 0,
+              z: 0,
+            });
           }
         }
       }

@@ -17,8 +17,12 @@ import {
   FileSpreadsheet,
   Table2,
   Download,
+  Upload,
   Check,
   Pencil,
+  ChevronDown,
+  ChevronRight,
+  ArrowRightLeft,
 } from 'lucide-react';
 import {
   CargoType,
@@ -109,14 +113,30 @@ const INITIAL_EMPTY_ROW: ConsolidadoRow = {
   stackable: true,
 };
 
+const DEFAULT_TABS: TruckTab[] = [
+  {
+    id: 'tab-1',
+    title: 'Camión 1',
+    vehicleModel: 'furgon',
+    truck: { ...VEHICLE_PRESETS.furgon.dimensions },
+    units: [],
+    selectedUid: null,
+  },
+];
+
 export default function HomePage() {
   const [viewMode, setViewMode] = useState<'3d' | '2d'>('3d');
   const [gridMode, setGridMode] = useState<GridMode>('grid');
   const [snapToNeighbors, setSnapToNeighbors] = useState<boolean>(true);
   const [isSheetOpen, setIsSheetOpen] = useState<boolean>(false);
   const [sheetRows, setSheetRows] = useState<ConsolidadoRow[]>([INITIAL_EMPTY_ROW]);
+  const [expandedSheetExporters, setExpandedSheetExporters] = useState<Record<string, boolean>>({});
+  const [pullSourceTabId, setPullSourceTabId] = useState<string>('');
+  const [bulkTargetTabByExporter, setBulkTargetTabByExporter] = useState<Record<string, string>>({});
   const [editingTabId, setEditingTabId] = useState<string | null>(null);
   const [editingTabTitle, setEditingTabTitle] = useState<string>('');
+  const [expandedExporters, setExpandedExporters] = useState<Record<string, boolean>>({});
+  const [spaceNotice, setSpaceNotice] = useState<string | null>(null);
   const [truckInputs, setTruckInputs] = useState<Record<TruckNumericField, string>>({
     length: formatNumberForInput(VEHICLE_PRESETS.furgon.dimensions.length),
     width: formatNumberForInput(VEHICLE_PRESETS.furgon.dimensions.width),
@@ -124,11 +144,20 @@ export default function HomePage() {
     maxWeight: formatNumberForInput(VEHICLE_PRESETS.furgon.dimensions.maxWeight),
   });
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const sessionInputRef = useRef<HTMLInputElement | null>(null);
   const seqRef = useRef<number>(1);
 
   const nextId = (prefix: string) => {
     seqRef.current += 1;
     return `${prefix}-${seqRef.current}`;
+  };
+
+  const notifyNoSpace = (label?: string) => {
+    setSpaceNotice(
+      label
+        ? `No es posible subir ${label} porque no hay más espacio disponible en la unidad.`
+        : 'No es posible subir el bulto porque no hay más espacio disponible en la unidad.'
+    );
   };
 
   const makeRow = (exporter = ''): ConsolidadoRow => ({
@@ -144,17 +173,68 @@ export default function HomePage() {
     stackable: true,
   });
 
-  const [tabs, setTabs] = useState<TruckTab[]>([
-    {
-      id: 'tab-1',
-      title: 'Camión 1',
-      vehicleModel: 'furgon',
-      truck: { ...VEHICLE_PRESETS.furgon.dimensions },
-      units: [],
-      selectedUid: null,
-    },
-  ]);
+  const [tabs, setTabs] = useState<TruckTab[]>(DEFAULT_TABS);
   const [activeTabId, setActiveTabId] = useState<string>('tab-1');
+
+  const exportSessionJson = () => {
+    const payload = JSON.stringify(
+      {
+        exportedAt: new Date().toISOString(),
+        tabs,
+        activeTabId,
+        gridMode,
+        snapToNeighbors,
+      },
+      null,
+      2
+    );
+    const blob = new Blob([payload], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `estiba-gm-cargo-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportSessionJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as {
+        tabs?: TruckTab[];
+        activeTabId?: string;
+        gridMode?: GridMode;
+        snapToNeighbors?: boolean;
+      };
+      if (!Array.isArray(parsed.tabs) || parsed.tabs.length === 0) {
+        throw new Error('Archivo de sesión inválido.');
+      }
+      setTabs(parsed.tabs);
+      const nextActive =
+        parsed.tabs.find((t) => t.id === parsed.activeTabId) || parsed.tabs[0];
+      setActiveTabId(nextActive.id);
+      setTruckInputs({
+        length: formatNumberForInput(nextActive.truck.length),
+        width: formatNumberForInput(nextActive.truck.width),
+        height: formatNumberForInput(nextActive.truck.height),
+        maxWeight: formatNumberForInput(nextActive.truck.maxWeight),
+      });
+      if (parsed.gridMode === 'grid' || parsed.gridMode === 'free') {
+        setGridMode(parsed.gridMode);
+      }
+      if (typeof parsed.snapToNeighbors === 'boolean') {
+        setSnapToNeighbors(parsed.snapToNeighbors);
+      }
+      setSpaceNotice(null);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'No se pudo cargar el archivo.';
+      alert(`Error al importar respaldo: ${msg}`);
+    } finally {
+      e.target.value = '';
+    }
+  };
 
   const activeTab = useMemo(
     () => tabs.find((t) => t.id === activeTabId) || tabs[0],
@@ -176,7 +256,22 @@ export default function HomePage() {
 
   const selectTab = (tab: TruckTab) => {
     setActiveTabId(tab.id);
+    setSpaceNotice(null);
     syncTruckInputsFromDimensions(tab.truck);
+  };
+
+  const toggleExporterAccordion = (exporterName: string) => {
+    setExpandedExporters((prev) => ({
+      ...prev,
+      [exporterName]: !prev[exporterName],
+    }));
+  };
+
+  const toggleSheetExporter = (exporterName: string) => {
+    setExpandedSheetExporters((prev) => ({
+      ...prev,
+      [exporterName]: !prev[exporterName],
+    }));
   };
 
   const startRenameTab = (tab: TruckTab, e?: React.MouseEvent) => {
@@ -209,6 +304,7 @@ export default function HomePage() {
     };
     setTabs((prev) => [...prev, newTab]);
     setActiveTabId(newId);
+    setSpaceNotice(null);
     syncTruckInputsFromDimensions(nextDims);
     setEditingTabId(newId);
     setEditingTabTitle(newTab.title);
@@ -227,11 +323,174 @@ export default function HomePage() {
     }
   };
 
+  const moveUnitToTab = (uid: string, targetTabId: string) => {
+    if (!targetTabId || targetTabId === activeTabId) return;
+    setTabs((prev) => {
+      const sourceTab = prev.find((t) => t.id === activeTabId);
+      const targetTab = prev.find((t) => t.id === targetTabId);
+      if (!sourceTab || !targetTab) return prev;
+      const unitToMove = sourceTab.units.find((u) => u.uid === uid);
+      if (!unitToMove) return prev;
+
+      const resetUnit: CargoUnit = {
+        ...unitToMove,
+        placed: false,
+        x: 0,
+        y: 0,
+        z: 0,
+      };
+
+      return prev.map((t) => {
+        if (t.id === sourceTab.id) {
+          return {
+            ...t,
+            selectedUid: t.selectedUid === uid ? null : t.selectedUid,
+            units: t.units.filter((u) => u.uid !== uid),
+          };
+        }
+        if (t.id === targetTab.id) {
+          return {
+            ...t,
+            units: [...t.units, resetUnit],
+          };
+        }
+        return t;
+      });
+    });
+    setSpaceNotice(null);
+  };
+
+  const moveExporterToTab = (exporterName: string, targetTabId: string) => {
+    if (!targetTabId || targetTabId === activeTabId) return;
+    setTabs((prev) => {
+      const sourceTab = prev.find((t) => t.id === activeTabId);
+      const targetTab = prev.find((t) => t.id === targetTabId);
+      if (!sourceTab || !targetTab) return prev;
+
+      const movingUnits = sourceTab.units.filter((u) => u.exporter === exporterName);
+      if (!movingUnits.length) return prev;
+
+      const movingSet = new Set(movingUnits.map((u) => u.uid));
+      const resetUnits: CargoUnit[] = movingUnits.map((u) => ({
+        ...u,
+        placed: false,
+        x: 0,
+        y: 0,
+        z: 0,
+      }));
+
+      return prev.map((t) => {
+        if (t.id === sourceTab.id) {
+          return {
+            ...t,
+            selectedUid: t.selectedUid && movingSet.has(t.selectedUid) ? null : t.selectedUid,
+            units: t.units.filter((u) => !movingSet.has(u.uid)),
+          };
+        }
+        if (t.id === targetTab.id) {
+          return {
+            ...t,
+            units: [...t.units, ...resetUnits],
+          };
+        }
+        return t;
+      });
+    });
+    setSpaceNotice(null);
+  };
+
+  const placeExporterInCurrentTruck = (exporterName: string) => {
+    const pending = activeTab.units.filter((u) => u.exporter === exporterName && !u.placed);
+    if (!pending.length) return;
+
+    const alreadyPlaced = [...activeTab.units.filter((u) => u.placed)];
+    const newlyPlacedMap = new Map<string, { x: number; y: number; z: number }>();
+    let blockedCount = 0;
+
+    for (const unit of pending) {
+      const spot = findFirstFreeSpot(unit, alreadyPlaced, activeTab.truck, gridMode);
+      if (!spot) {
+        blockedCount += 1;
+        continue;
+      }
+      newlyPlacedMap.set(unit.uid, spot);
+      alreadyPlaced.push({ ...unit, placed: true, ...spot });
+    }
+
+    if (blockedCount > 0) {
+      setSpaceNotice(
+        `No entraron ${blockedCount} bultos de ${exporterName} porque no hay más espacio disponible en la unidad.`
+      );
+    } else {
+      setSpaceNotice(null);
+    }
+
+    updateActiveTab((tab) => ({
+      ...tab,
+      units: tab.units.map((u) => {
+        const spot = newlyPlacedMap.get(u.uid);
+        return spot ? { ...u, placed: true, ...spot } : u;
+      }),
+    }));
+  };
+
+  const unplaceExporterFromCurrentTruck = (exporterName: string) => {
+    setSpaceNotice(null);
+    updateActiveTab((tab) => ({
+      ...tab,
+      units: tab.units.map((u) =>
+        u.exporter === exporterName && u.placed ? { ...u, placed: false, x: 0, y: 0, z: 0 } : u
+      ),
+    }));
+  };
+
+  const pullUnitsFromOtherTab = (sourceTabId: string, onlyUnplaced = true) => {
+    if (!sourceTabId || sourceTabId === activeTabId) return;
+    setTabs((prev) => {
+      const source = prev.find((t) => t.id === sourceTabId);
+      const target = prev.find((t) => t.id === activeTabId);
+      if (!source || !target) return prev;
+
+      const toMove = onlyUnplaced ? source.units.filter((u) => !u.placed) : source.units;
+      if (!toMove.length) return prev;
+
+      const moveSet = new Set(toMove.map((u) => u.uid));
+      const resetUnits: CargoUnit[] = toMove.map((u) => ({
+        ...u,
+        placed: false,
+        x: 0,
+        y: 0,
+        z: 0,
+      }));
+
+      return prev.map((t) => {
+        if (t.id === sourceTabId) {
+          return {
+            ...t,
+            selectedUid: t.selectedUid && moveSet.has(t.selectedUid) ? null : t.selectedUid,
+            units: t.units.filter((u) => !moveSet.has(u.uid)),
+          };
+        }
+        if (t.id === activeTabId) {
+          return {
+            ...t,
+            units: [...t.units, ...resetUnits],
+          };
+        }
+        return t;
+      });
+    });
+    setSpaceNotice(null);
+  };
+
   const handleExcelUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
       const importedUnits = await parseConsolidadoExcel(file);
+      setExpandedExporters({});
+      setExpandedSheetExporters({});
+      setSpaceNotice(null);
       setTabs((prev) =>
         prev.map((tab) =>
           tab.id === activeTabId
@@ -274,6 +533,7 @@ export default function HomePage() {
   };
 
   const openSheetFromCurrentUnits = () => {
+    setExpandedSheetExporters({});
     if (activeTab.units.length > 0) {
       const grouped = new Map<string, ConsolidadoRow[]>();
       for (const u of activeTab.units) {
@@ -317,6 +577,12 @@ export default function HomePage() {
 
   const addSheetRowForExporter = (exporter = '') => {
     setSheetRows((prev) => [...prev, makeRow(exporter)]);
+    if (exporter) {
+      setExpandedSheetExporters((prev) => ({
+        ...prev,
+        [exporter.trim().toUpperCase()]: true,
+      }));
+    }
   };
 
   const applySheetToTruck = (replaceExisting: boolean) => {
@@ -334,6 +600,9 @@ export default function HomePage() {
     });
 
     if (!validRows.length) return;
+
+    setExpandedExporters({});
+    setSpaceNotice(null);
 
     setTabs((prev) =>
       prev.map((tab) => {
@@ -476,75 +745,83 @@ export default function HomePage() {
   };
 
   const quickPlaceUnit = (uid: string) => {
-    updateActiveTab((tab) => {
-      const target = tab.units.find((u) => u.uid === uid);
-      if (!target) return tab;
-      const others = tab.units.filter((u) => u.placed && u.uid !== uid);
-      const spot = findFirstFreeSpot(target, others, tab.truck, gridMode);
-      return {
-        ...tab,
-        selectedUid: uid,
-        units: tab.units.map((u) => (u.uid === uid ? { ...u, placed: true, ...spot } : u)),
-      };
-    });
+    const target = activeTab.units.find((u) => u.uid === uid);
+    if (!target) return;
+    const others = activeTab.units.filter((u) => u.placed && u.uid !== uid);
+    const spot = findFirstFreeSpot(target, others, activeTab.truck, gridMode);
+
+    if (!spot) {
+      notifyNoSpace(target.code);
+      return;
+    }
+
+    setSpaceNotice(null);
+    updateActiveTab((tab) => ({
+      ...tab,
+      selectedUid: uid,
+      units: tab.units.map((u) => (u.uid === uid ? { ...u, placed: true, ...spot } : u)),
+    }));
   };
 
   const handleDropFromList = (uid: string, rawX: number, rawY: number, rawZ: number) => {
-    updateActiveTab((tab) => {
-      const target = tab.units.find((u) => u.uid === uid);
-      if (!target) return tab;
-      const others = tab.units.filter((u) => u.placed && u.uid !== uid);
+    const target = activeTab.units.find((u) => u.uid === uid);
+    if (!target) return;
+    const others = activeTab.units.filter((u) => u.placed && u.uid !== uid);
 
-      let resolved = resolveValidPosition(
-        target,
-        rawX,
-        rawY,
-        rawZ,
-        others,
-        tab.truck,
-        gridMode,
-        snapToNeighbors
-      );
+    let resolved = resolveValidPosition(
+      target,
+      rawX,
+      rawY,
+      rawZ,
+      others,
+      activeTab.truck,
+      gridMode,
+      snapToNeighbors
+    );
 
-      if (!resolved) {
-        resolved = findFirstFreeSpot(target, others, tab.truck, gridMode);
-      }
+    if (!resolved) {
+      resolved = findFirstFreeSpot(target, others, activeTab.truck, gridMode);
+    }
 
-      return {
-        ...tab,
-        selectedUid: uid,
-        units: tab.units.map((u) => (u.uid === uid ? { ...u, placed: true, ...resolved! } : u)),
-      };
-    });
+    if (!resolved) {
+      notifyNoSpace(target.code);
+      return;
+    }
+
+    setSpaceNotice(null);
+    updateActiveTab((tab) => ({
+      ...tab,
+      selectedUid: uid,
+      units: tab.units.map((u) => (u.uid === uid ? { ...u, placed: true, ...resolved! } : u)),
+    }));
   };
 
   const handleDragExisting = (uid: string, rawX: number, rawY: number, rawZ: number) => {
-    updateActiveTab((tab) => {
-      const target = tab.units.find((u) => u.uid === uid);
-      if (!target) return tab;
-      const others = tab.units.filter((u) => u.placed && u.uid !== uid);
+    const target = activeTab.units.find((u) => u.uid === uid);
+    if (!target) return;
+    const others = activeTab.units.filter((u) => u.placed && u.uid !== uid);
 
-      const resolved = resolveValidPosition(
-        target,
-        rawX,
-        rawY,
-        rawZ,
-        others,
-        tab.truck,
-        gridMode,
-        snapToNeighbors
-      );
+    const resolved = resolveValidPosition(
+      target,
+      rawX,
+      rawY,
+      rawZ,
+      others,
+      activeTab.truck,
+      gridMode,
+      snapToNeighbors
+    );
 
-      if (!resolved) return tab;
+    if (!resolved) return;
 
-      return {
-        ...tab,
-        units: tab.units.map((u) => (u.uid === uid ? { ...u, placed: true, ...resolved } : u)),
-      };
-    });
+    updateActiveTab((tab) => ({
+      ...tab,
+      units: tab.units.map((u) => (u.uid === uid ? { ...u, placed: true, ...resolved } : u)),
+    }));
   };
 
   const unplaceUnit = (uid: string) => {
+    setSpaceNotice(null);
     updateActiveTab((tab) => ({
       ...tab,
       selectedUid: tab.selectedUid === uid ? null : tab.selectedUid,
@@ -598,6 +875,16 @@ export default function HomePage() {
     return Array.from(map.entries());
   }, [activeTab.units]);
 
+  const groupedSheetRows = useMemo(() => {
+    const map = new Map<string, ConsolidadoRow[]>();
+    for (const r of sheetRows) {
+      const key = r.exporter.trim().toUpperCase() || 'EXPORTADOR SIN NOMBRE';
+      if (!map.has(key)) map.set(key, []);
+      map.get(key)!.push(r);
+    }
+    return Array.from(map.entries());
+  }, [sheetRows]);
+
   const placedUnits = activeTab.units.filter((u) => u.placed);
   const totalWeight = activeTab.units.reduce((acc, u) => acc + u.weight, 0);
   const placedWeight = placedUnits.reduce((acc, u) => acc + u.weight, 0);
@@ -614,6 +901,7 @@ export default function HomePage() {
   const unplacedCount = activeTab.units.length - placedUnits.length;
   const overWeight = totalWeight > activeTab.truck.maxWeight;
   const selectedUnit = activeTab.units.find((u) => u.uid === activeTab.selectedUid) || null;
+  const otherTabs = tabs.filter((t) => t.id !== activeTab.id);
 
   return (
     <main
@@ -730,6 +1018,31 @@ export default function HomePage() {
               className="flex items-center gap-1.5 rounded-lg border border-emerald-600 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-800 hover:bg-emerald-100"
             >
               <FileSpreadsheet className="h-3.5 w-3.5" /> Importar planilla
+            </button>
+
+            <button
+              type="button"
+              onClick={exportSessionJson}
+              title="Guardar copia de sesión (.json) para pasar a otro compañero"
+              className="flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <Download className="h-3.5 w-3.5" /> Guardar sesión
+            </button>
+
+            <input
+              ref={sessionInputRef}
+              type="file"
+              accept=".json"
+              onChange={handleImportSessionJson}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => sessionInputRef.current?.click()}
+              title="Abrir sesión guardada (.json)"
+              className="flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <Upload className="h-3.5 w-3.5" /> Abrir sesión
             </button>
 
             <button
@@ -874,6 +1187,22 @@ export default function HomePage() {
               </div>
             </div>
 
+            {spaceNotice && (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  <span>{spaceNotice}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSpaceNotice(null)}
+                  className="rounded p-0.5 hover:bg-red-100"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+
             {selectedUnit && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs">
                 <span>
@@ -962,117 +1291,237 @@ export default function HomePage() {
               <span className="text-xs text-slate-400">{activeTab.units.length} bultos</span>
             </div>
 
-            <div className="max-h-[640px] space-y-4 overflow-y-auto pr-1">
-              {groupedByExporter.map(([exporterName, group]) => (
-                <div
-                  key={exporterName}
-                  className="rounded border border-slate-200 bg-slate-50/70 p-2.5"
-                >
-                  <div className="mb-2 flex items-center gap-2 border-b border-slate-200 pb-1.5">
-                    <span
-                      className="h-3 w-3 shrink-0 rounded-sm"
-                      style={{ backgroundColor: group.color }}
-                    />
-                    <span className="truncate text-xs font-semibold text-slate-800">
-                      {exporterName}
-                    </span>
-                    <span className="ml-auto text-[11px] text-slate-500">
-                      {group.items.filter((i) => i.placed).length}/{group.items.length}
-                    </span>
-                  </div>
+            {otherTabs.length > 0 && (
+              <div className="mb-3 rounded border border-blue-200 bg-blue-50/60 p-2 text-[11px]">
+                <p className="mb-1 font-medium text-blue-900">Traer bultos desde otra solapa:</p>
+                <div className="flex items-center gap-1.5">
+                  <select
+                    value={pullSourceTabId || otherTabs[0].id}
+                    onChange={(e) => setPullSourceTabId(e.target.value)}
+                    className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-1.5 py-1 text-[11px]"
+                  >
+                    {otherTabs.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.title} ({t.units.filter((u) => !u.placed).length} pend.)
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => pullUnitsFromOtherTab(pullSourceTabId || otherTabs[0].id, true)}
+                    className="rounded bg-blue-600 px-2 py-1 font-medium text-white hover:bg-blue-700"
+                  >
+                    Traer
+                  </button>
+                </div>
+              </div>
+            )}
 
-                  <div className="space-y-1.5">
-                    {group.items.map((unit) => {
-                      const isSelected = unit.uid === activeTab.selectedUid;
-                      const isCyl = isCylindricalCargoType(unit.type);
-                      return (
-                        <div
-                          key={unit.uid}
-                          draggable
-                          onDragStart={(e) => {
-                            if (e.button === 2) {
-                              e.preventDefault();
-                              return;
+            <div className="max-h-[640px] space-y-2.5 overflow-y-auto pr-1">
+              {groupedByExporter.map(([exporterName, group]) => {
+                const isOpen = !!expandedExporters[exporterName];
+                const placedInGroup = group.items.filter((i) => i.placed).length;
+                const pendingCount = group.items.length - placedInGroup;
+                const chosenBulkTab = bulkTargetTabByExporter[exporterName] || otherTabs[0]?.id || '';
+
+                return (
+                  <div
+                    key={exporterName}
+                    className="rounded border border-slate-200 bg-slate-50/70"
+                  >
+                    <div className="flex items-center gap-1.5 px-2.5 py-2">
+                      <button
+                        type="button"
+                        onClick={() => toggleExporterAccordion(exporterName)}
+                        className="flex min-w-0 flex-1 items-center gap-2 text-left transition hover:opacity-80"
+                      >
+                        {isOpen ? (
+                          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                        ) : (
+                          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                        )}
+                        <span
+                          className="h-3 w-3 shrink-0 rounded-sm"
+                          style={{ backgroundColor: group.color }}
+                        />
+                        <span className="truncate text-xs font-semibold text-slate-800">
+                          {exporterName}
+                        </span>
+                        <span className="ml-auto shrink-0 text-[11px] text-slate-500">
+                          {placedInGroup}/{group.items.length}
+                        </span>
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-slate-200/80 bg-white/70 px-2.5 py-1.5 text-[10px]">
+                      <div className="flex items-center gap-1">
+                        {pendingCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => placeExporterInCurrentTruck(exporterName)}
+                            className="rounded bg-slate-900 px-2 py-0.5 font-medium text-white hover:bg-slate-800"
+                          >
+                            Subir todo ({pendingCount})
+                          </button>
+                        )}
+                        {placedInGroup > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => unplaceExporterFromCurrentTruck(exporterName)}
+                            className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 font-medium text-amber-900 hover:bg-amber-100"
+                          >
+                            Bajar ({placedInGroup})
+                          </button>
+                        )}
+                      </div>
+
+                      {otherTabs.length > 0 && (
+                        <div className="flex items-center gap-1">
+                          <select
+                            value={chosenBulkTab}
+                            onChange={(e) =>
+                              setBulkTargetTabByExporter((prev) => ({
+                                ...prev,
+                                [exporterName]: e.target.value,
+                              }))
                             }
-                            e.dataTransfer.setData('text/unit-uid', unit.uid);
-                            e.dataTransfer.effectAllowed = 'move';
-                            updateActiveTab((t) => ({ ...t, selectedUid: unit.uid }));
-                          }}
-                          onClick={() => updateActiveTab((t) => ({ ...t, selectedUid: unit.uid }))}
-                          className={`flex cursor-grab items-center justify-between rounded border px-2.5 py-1.5 text-xs transition active:cursor-grabbing ${
-                            isSelected
-                              ? 'border-amber-400 bg-amber-50/70'
-                              : 'border-slate-200 bg-white hover:border-slate-300'
-                          }`}
-                        >
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="font-semibold text-slate-800">{unit.code}</span>
-                              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-700">
-                                {getPackagingByType(unit.type).label}
-                              </span>
-                              <span
-                                className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                                  unit.placed
-                                    ? 'bg-emerald-100 text-emerald-800'
-                                    : 'bg-slate-100 text-slate-600'
-                                }`}
-                              >
-                                {unit.placed ? 'En furgón' : 'Pendiente'}
-                              </span>
-                            </div>
-                            <p className="truncate text-[11px] text-slate-500">
-                              {isCyl
-                                ? `L ${unit.length} × Ø ${unit.diameter ?? unit.width} cm`
-                                : `${unit.length}×${unit.width}×${unit.height} cm`}{' '}
-                              · {String(unit.weight).replace('.', ',')} kg
-                            </p>
-                          </div>
+                            className="rounded border border-slate-300 bg-white px-1 py-0.5 text-[10px]"
+                          >
+                            {otherTabs.map((t) => (
+                              <option key={t.id} value={t.id}>
+                                {t.title}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => moveExporterToTab(exporterName, chosenBulkTab)}
+                            className="flex items-center gap-0.5 rounded border border-slate-300 bg-white px-1.5 py-0.5 font-medium text-slate-700 hover:bg-slate-100"
+                          >
+                            <ArrowRightLeft className="h-2.5 w-2.5" /> Pasar grupo
+                          </button>
+                        </div>
+                      )}
+                    </div>
 
-                          <div className="ml-2 flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                toggleUnitStackable(unit.uid);
+                    {isOpen && (
+                      <div className="space-y-1.5 border-t border-slate-200 p-2">
+                        {group.items.map((unit) => {
+                          const isSelected = unit.uid === activeTab.selectedUid;
+                          const isCyl = isCylindricalCargoType(unit.type);
+                          return (
+                            <div
+                              key={unit.uid}
+                              draggable
+                              onDragStart={(e) => {
+                                if (e.button === 2) {
+                                  e.preventDefault();
+                                  return;
+                                }
+                                e.dataTransfer.setData('text/unit-uid', unit.uid);
+                                e.dataTransfer.effectAllowed = 'move';
+                                updateActiveTab((t) => ({ ...t, selectedUid: unit.uid }));
                               }}
-                              className={`rounded border px-1.5 py-0.5 text-[10px] font-medium transition ${
-                                unit.stackable
-                                  ? 'border-sky-300 bg-sky-50 text-sky-800'
-                                  : 'border-slate-200 bg-slate-50 text-slate-500'
+                              onClick={() =>
+                                updateActiveTab((t) => ({ ...t, selectedUid: unit.uid }))
+                              }
+                              className={`flex cursor-grab items-center justify-between rounded border px-2.5 py-1.5 text-xs transition active:cursor-grabbing ${
+                                isSelected
+                                  ? 'border-amber-400 bg-amber-50/70'
+                                  : 'border-slate-200 bg-white hover:border-slate-300'
                               }`}
                             >
-                              {unit.stackable ? 'Apilable' : 'No apilable'}
-                            </button>
-                            {!unit.placed && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  quickPlaceUnit(unit.uid);
-                                }}
-                                className="rounded bg-slate-900 px-2 py-1 text-[10px] font-medium text-white hover:bg-slate-800"
-                              >
-                                Subir
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                removeUnit(unit.uid);
-                              }}
-                              className="p-1 text-slate-400 hover:text-red-600"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-semibold text-slate-800">{unit.code}</span>
+                                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-700">
+                                    {getPackagingByType(unit.type).label}
+                                  </span>
+                                  <span
+                                    className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                                      unit.placed
+                                        ? 'bg-emerald-100 text-emerald-800'
+                                        : 'bg-slate-100 text-slate-600'
+                                    }`}
+                                  >
+                                    {unit.placed ? 'En furgón' : 'Pendiente'}
+                                  </span>
+                                </div>
+                                <p className="truncate text-[11px] text-slate-500">
+                                  {isCyl
+                                    ? `L ${unit.length} × Ø ${unit.diameter ?? unit.width} cm`
+                                    : `${unit.length}×${unit.width}×${unit.height} cm`}{' '}
+                                  · {String(unit.weight).replace('.', ',')} kg
+                                </p>
+                              </div>
+
+                              <div className="ml-2 flex items-center gap-1">
+                                {otherTabs.length > 0 && (
+                                  <select
+                                    value=""
+                                    title="Mover bulto a otra solapa"
+                                    onClick={(e) => e.stopPropagation()}
+                                    onChange={(e) => {
+                                      if (e.target.value) {
+                                        moveUnitToTab(unit.uid, e.target.value);
+                                        e.target.value = '';
+                                      }
+                                    }}
+                                    className="rounded border border-slate-200 bg-slate-50 px-1 py-0.5 text-[10px] font-medium text-slate-700 hover:bg-slate-100"
+                                  >
+                                    <option value="">⇄ Pasar a...</option>
+                                    {otherTabs.map((t) => (
+                                      <option key={t.id} value={t.id}>
+                                        {t.title}
+                                      </option>
+                                    ))}
+                                  </select>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    toggleUnitStackable(unit.uid);
+                                  }}
+                                  className={`rounded border px-1.5 py-0.5 text-[10px] font-medium transition ${
+                                    unit.stackable
+                                      ? 'border-sky-300 bg-sky-50 text-sky-800'
+                                      : 'border-slate-200 bg-slate-50 text-slate-500'
+                                  }`}
+                                >
+                                  {unit.stackable ? 'Apilable' : 'No apilable'}
+                                </button>
+                                {!unit.placed && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      quickPlaceUnit(unit.uid);
+                                    }}
+                                    className="rounded bg-slate-900 px-2 py-1 text-[10px] font-medium text-white hover:bg-slate-800"
+                                  >
+                                    Subir
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    removeUnit(unit.uid);
+                                  }}
+                                  className="p-1 text-slate-400 hover:text-red-600"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </aside>
         </div>
@@ -1127,6 +1576,38 @@ export default function HomePage() {
                 </div>
               </div>
 
+              {otherTabs.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 bg-blue-50/50 px-5 py-2 text-xs">
+                  <span className="font-medium text-slate-700">Traer bultos desde otro camión:</span>
+                  <select
+                    value={pullSourceTabId || otherTabs[0].id}
+                    onChange={(e) => setPullSourceTabId(e.target.value)}
+                    className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                  >
+                    {otherTabs.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.title} ({t.units.filter((u) => !u.placed).length} pendientes /{' '}
+                        {t.units.length} total)
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => pullUnitsFromOtherTab(pullSourceTabId || otherTabs[0].id, true)}
+                    className="rounded bg-blue-600 px-2.5 py-1 font-medium text-white hover:bg-blue-700"
+                  >
+                    Traer pendientes
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => pullUnitsFromOtherTab(pullSourceTabId || otherTabs[0].id, false)}
+                    className="rounded border border-blue-600 bg-white px-2.5 py-1 font-medium text-blue-700 hover:bg-blue-50"
+                  >
+                    Traer todos
+                  </button>
+                </div>
+              )}
+
               <div className="flex-1 overflow-auto p-5">
                 <table className="w-full border-collapse text-left text-xs">
                   <thead>
@@ -1143,134 +1624,189 @@ export default function HomePage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {sheetRows.map((row) => {
-                      const cyl = isCylindricalCargoType(row.type);
-                      const rowM3 = computeRowVolumeM3(row).toFixed(3).replace('.', ',');
+                    {groupedSheetRows.map(([exporterName, rows]) => {
+                      const isOpen = !!expandedSheetExporters[exporterName];
+                      const groupUnits = rows.reduce((acc, r) => {
+                        const q = parseDecimalInput(r.quantityText);
+                        return acc + (!Number.isNaN(q) && q > 0 ? Math.floor(q) : 0);
+                      }, 0);
+                      const groupM3 = rows.reduce((acc, r) => acc + computeRowVolumeM3(r), 0);
+                      const groupKg = rows.reduce((acc, r) => {
+                        const q = parseDecimalInput(r.quantityText);
+                        const w = parseDecimalInput(r.weightText);
+                        return (
+                          acc +
+                          (!Number.isNaN(q) && q > 0 && !Number.isNaN(w) && w > 0 ? q * w : 0)
+                        );
+                      }, 0);
 
                       return (
-                        <tr key={row.id} className="hover:bg-slate-50/70">
-                          <td className="px-2 py-1.5">
-                            <input
-                              type="text"
-                              value={row.exporter}
-                              onChange={(e) => updateSheetRow(row.id, { exporter: e.target.value })}
-                              className="w-full rounded border border-slate-300 px-2 py-1 text-xs uppercase"
-                            />
-                          </td>
-                          <td className="px-2 py-1.5">
-                            <select
-                              value={row.type}
-                              onChange={(e) =>
-                                updateSheetRow(row.id, { type: e.target.value as CargoType })
-                              }
-                              className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs"
-                            >
-                              {CUSTOMS_PACKAGING_OPTIONS.map((opt) => (
-                                <option key={opt.code} value={opt.cargoType}>
-                                  {opt.label} ({opt.code})
-                                </option>
-                              ))}
-                            </select>
-                          </td>
-                          <td className="px-2 py-1.5">
-                            <input
-                              type="text"
-                              inputMode="decimal"
-                              value={row.quantityText}
-                              onChange={(e) =>
-                                updateSheetRow(row.id, { quantityText: e.target.value })
-                              }
-                              className="w-full rounded border border-slate-300 px-2 py-1 text-xs"
-                            />
-                          </td>
-                          <td className="px-2 py-1.5">
-                            <input
-                              type="text"
-                              inputMode="decimal"
-                              value={row.lengthText}
-                              onChange={(e) =>
-                                updateSheetRow(row.id, { lengthText: e.target.value })
-                              }
-                              className="w-full rounded border border-slate-300 px-2 py-1 text-xs"
-                            />
-                          </td>
-                          <td className="px-2 py-1.5">
-                            {cyl ? (
-                              <div className="flex items-center gap-1">
-                                <span className="text-[11px] font-medium text-slate-500">Ø</span>
-                                <input
-                                  type="text"
-                                  inputMode="decimal"
-                                  placeholder="Diámetro"
-                                  value={row.diameterText}
-                                  onChange={(e) =>
-                                    updateSheetRow(row.id, { diameterText: e.target.value })
-                                  }
-                                  className="w-full rounded border border-slate-300 px-2 py-1 text-xs"
-                                />
+                        <React.Fragment key={exporterName}>
+                          <tr
+                            onClick={() => toggleSheetExporter(exporterName)}
+                            className="cursor-pointer bg-slate-100/80 hover:bg-slate-200/60"
+                          >
+                            <td colSpan={9} className="px-2.5 py-2">
+                              <div className="flex items-center justify-between gap-2 text-xs">
+                                <div className="flex items-center gap-2 font-semibold text-slate-800">
+                                  {isOpen ? (
+                                    <ChevronDown className="h-3.5 w-3.5 text-slate-500" />
+                                  ) : (
+                                    <ChevronRight className="h-3.5 w-3.5 text-slate-500" />
+                                  )}
+                                  <span>{exporterName}</span>
+                                </div>
+                                <div className="flex items-center gap-3 text-[11px] text-slate-600">
+                                  <span>
+                                    <strong>{groupUnits}</strong> bultos
+                                  </span>
+                                  <span>
+                                    <strong>{groupM3.toFixed(3).replace('.', ',')}</strong> m³
+                                  </span>
+                                  <span>
+                                    <strong>{groupKg.toLocaleString('es-AR')}</strong> kg
+                                  </span>
+                                </div>
                               </div>
-                            ) : (
-                              <div className="grid grid-cols-2 gap-1">
-                                <input
-                                  type="text"
-                                  inputMode="decimal"
-                                  placeholder="Ancho"
-                                  value={row.widthText}
-                                  onChange={(e) =>
-                                    updateSheetRow(row.id, { widthText: e.target.value })
-                                  }
-                                  className="w-full rounded border border-slate-300 px-1.5 py-1 text-xs"
-                                />
-                                <input
-                                  type="text"
-                                  inputMode="decimal"
-                                  placeholder="Alto"
-                                  value={row.heightText}
-                                  onChange={(e) =>
-                                    updateSheetRow(row.id, { heightText: e.target.value })
-                                  }
-                                  className="w-full rounded border border-slate-300 px-1.5 py-1 text-xs"
-                                />
-                              </div>
-                            )}
-                          </td>
-                          <td className="px-2 py-1.5 font-medium text-slate-600">{rowM3}</td>
-                          <td className="px-2 py-1.5">
-                            <input
-                              type="text"
-                              inputMode="decimal"
-                              value={row.weightText}
-                              onChange={(e) =>
-                                updateSheetRow(row.id, { weightText: e.target.value })
-                              }
-                              className="w-full rounded border border-slate-300 px-2 py-1 text-xs"
-                            />
-                          </td>
-                          <td className="px-2 py-1.5">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                updateSheetRow(row.id, { stackable: !row.stackable })
-                              }
-                              className={`w-full rounded border px-2 py-1 text-[11px] font-medium transition ${
-                                row.stackable
-                                  ? 'border-sky-300 bg-sky-50 text-sky-800'
-                                  : 'border-slate-200 bg-slate-50 text-slate-500'
-                              }`}
-                            >
-                              {row.stackable ? 'Apilable' : 'No apilable'}
-                            </button>
-                          </td>
-                          <td className="px-2 py-1.5 text-center">
-                            <button
-                              type="button"
-                              onClick={() => removeSheetRow(row.id)}
-                              className="p-1 text-slate-400 hover:text-red-600"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </td>
-                        </tr>
+                            </td>
+                          </tr>
+
+                          {isOpen &&
+                            rows.map((row) => {
+                              const cyl = isCylindricalCargoType(row.type);
+                              const rowM3 = computeRowVolumeM3(row).toFixed(3).replace('.', ',');
+
+                              return (
+                                <tr key={row.id} className="hover:bg-slate-50/70">
+                                  <td className="px-2 py-1.5">
+                                    <input
+                                      type="text"
+                                      value={row.exporter}
+                                      onChange={(e) =>
+                                        updateSheetRow(row.id, { exporter: e.target.value })
+                                      }
+                                      className="w-full rounded border border-slate-300 px-2 py-1 text-xs uppercase"
+                                    />
+                                  </td>
+                                  <td className="px-2 py-1.5">
+                                    <select
+                                      value={row.type}
+                                      onChange={(e) =>
+                                        updateSheetRow(row.id, { type: e.target.value as CargoType })
+                                      }
+                                      className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                                    >
+                                      {CUSTOMS_PACKAGING_OPTIONS.map((opt) => (
+                                        <option key={opt.code} value={opt.cargoType}>
+                                          {opt.label} ({opt.code})
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </td>
+                                  <td className="px-2 py-1.5">
+                                    <input
+                                      type="text"
+                                      inputMode="decimal"
+                                      value={row.quantityText}
+                                      onChange={(e) =>
+                                        updateSheetRow(row.id, { quantityText: e.target.value })
+                                      }
+                                      className="w-full rounded border border-slate-300 px-2 py-1 text-xs"
+                                    />
+                                  </td>
+                                  <td className="px-2 py-1.5">
+                                    <input
+                                      type="text"
+                                      inputMode="decimal"
+                                      value={row.lengthText}
+                                      onChange={(e) =>
+                                        updateSheetRow(row.id, { lengthText: e.target.value })
+                                      }
+                                      className="w-full rounded border border-slate-300 px-2 py-1 text-xs"
+                                    />
+                                  </td>
+                                  <td className="px-2 py-1.5">
+                                    {cyl ? (
+                                      <div className="flex items-center gap-1">
+                                        <span className="text-[11px] font-medium text-slate-500">
+                                          Ø
+                                        </span>
+                                        <input
+                                          type="text"
+                                          inputMode="decimal"
+                                          placeholder="Diámetro"
+                                          value={row.diameterText}
+                                          onChange={(e) =>
+                                            updateSheetRow(row.id, { diameterText: e.target.value })
+                                          }
+                                          className="w-full rounded border border-slate-300 px-2 py-1 text-xs"
+                                        />
+                                      </div>
+                                    ) : (
+                                      <div className="grid grid-cols-2 gap-1">
+                                        <input
+                                          type="text"
+                                          inputMode="decimal"
+                                          placeholder="Ancho"
+                                          value={row.widthText}
+                                          onChange={(e) =>
+                                            updateSheetRow(row.id, { widthText: e.target.value })
+                                          }
+                                          className="w-full rounded border border-slate-300 px-1.5 py-1 text-xs"
+                                        />
+                                        <input
+                                          type="text"
+                                          inputMode="decimal"
+                                          placeholder="Alto"
+                                          value={row.heightText}
+                                          onChange={(e) =>
+                                            updateSheetRow(row.id, { heightText: e.target.value })
+                                          }
+                                          className="w-full rounded border border-slate-300 px-1.5 py-1 text-xs"
+                                        />
+                                      </div>
+                                    )}
+                                  </td>
+                                  <td className="px-2 py-1.5 font-medium text-slate-600">{rowM3}</td>
+                                  <td className="px-2 py-1.5">
+                                    <input
+                                      type="text"
+                                      inputMode="decimal"
+                                      value={row.weightText}
+                                      onChange={(e) =>
+                                        updateSheetRow(row.id, { weightText: e.target.value })
+                                      }
+                                      className="w-full rounded border border-slate-300 px-2 py-1 text-xs"
+                                    />
+                                  </td>
+                                  <td className="px-2 py-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        updateSheetRow(row.id, { stackable: !row.stackable })
+                                      }
+                                      className={`w-full rounded border px-2 py-1 text-[11px] font-medium transition ${
+                                        row.stackable
+                                          ? 'border-sky-300 bg-sky-50 text-sky-800'
+                                          : 'border-slate-200 bg-slate-50 text-slate-500'
+                                      }`}
+                                    >
+                                      {row.stackable ? 'Apilable' : 'No apilable'}
+                                    </button>
+                                  </td>
+                                  <td className="px-2 py-1.5 text-center">
+                                    <button
+                                      type="button"
+                                      onClick={() => removeSheetRow(row.id)}
+                                      className="p-1 text-slate-400 hover:text-red-600"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                        </React.Fragment>
                       );
                     })}
                   </tbody>
