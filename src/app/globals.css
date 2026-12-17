@@ -1,0 +1,52 @@
+@import "tailwindcss";
+
+:root {
+  --bg-app: #f1f5f9;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f8fafc;
+  --border-subtle: #e2e8f0;
+  --border-strong: #cbd5e1;
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --brand-navy: #0f172a;
+  --brand-blue: #2563eb;
+  --brand-emerald: #10b981;
+  --brand-amber: #d97706;
+  --brand-danger: #dc2626;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--bg-app);
+    color: var(--text-primary);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  /* Tablas y planillas compactas: números alineados con ancho uniforme */
+  input[type="text"],
+  input[type="number"],
+  select {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Scrollbars sobrios para planillas y listados largos */
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: #f1f5f9;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: #cbd5e1;
+    border-radius: 9999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: #94a3b8;
+  }
+}
