@@ -117,6 +117,10 @@ function CarretaStructure({ tL, tH, tW }: { tL: number; tH: number; tW: number }
   );
 }
 
+function isRightMouse(e: ThreeEvent<PointerEvent>): boolean {
+  return e.button === 2 || e.nativeEvent?.button === 2 || ((e.buttons ?? 0) & 2) === 2;
+}
+
 export default function CargoViewer3D({
   truck,
   vehicleModel,
@@ -163,7 +167,7 @@ export default function CargoViewer3D({
   const draggingUnit = placedUnits.find((u) => u.uid === draggingUid) || null;
 
   const handleFloorPointerMove = (e: ThreeEvent<PointerEvent>) => {
-    if (!draggingUnit) return;
+    if (!draggingUnit || isRightMouse(e)) return;
     e.stopPropagation();
 
     const localXCm = (e.point.x + tL / 2) / SCALE - draggingUnit.length / 2;
@@ -181,7 +185,6 @@ export default function CargoViewer3D({
     onSelectUnit(uid);
   };
 
-  // Grilla de pallets (100 cm avance a lo largo x 120 cm ancho lado a lado)
   const gridLines: React.ReactNode[] = [];
   if (gridMode === 'grid') {
     for (let x = STANDARD_PALLET_GRID.stepLength; x < truck.length; x += STANDARD_PALLET_GRID.stepLength) {
@@ -204,13 +207,20 @@ export default function CargoViewer3D({
 
   return (
     <div
+      onContextMenu={(e) => e.preventDefault()}
       onDragOver={(e) => {
         e.preventDefault();
         setIsDragOver(true);
       }}
       onDragLeave={() => setIsDragOver(false)}
       onDrop={handleDrop}
-      onPointerUp={() => setDraggingUid(null)}
+      onPointerUp={(e) => {
+        if (e.button === 2) {
+          setDraggingUid(null);
+          return;
+        }
+        setDraggingUid(null);
+      }}
       className={`relative h-[520px] w-full overflow-hidden rounded-lg border bg-slate-50 transition ${
         isDragOver ? 'border-blue-500 ring-2 ring-blue-200' : 'border-slate-200'
       }`}
@@ -319,6 +329,10 @@ export default function CargoViewer3D({
                   key={unit.uid}
                   position={[cx, cy, cz]}
                   onPointerDown={(e) => {
+                    if (isRightMouse(e)) {
+                      e.stopPropagation();
+                      return;
+                    }
                     e.stopPropagation();
                     onSelectUnit(unit.uid);
                     setDraggingUid(unit.uid);

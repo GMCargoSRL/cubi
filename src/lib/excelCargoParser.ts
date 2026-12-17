@@ -26,7 +26,7 @@ interface BlockColumns {
 }
 
 export function formatPackageCode(index: number): string {
-  return `Bulto ${String(Math.max(1, index)).padStart(2, '0')}`;
+  return `Bulto ${String(Math.max(0, index)).padStart(2, '0')}`;
 }
 
 function resolveCargoTypeFromText(raw: string): {
@@ -250,7 +250,7 @@ export async function parseConsolidadoExcel(file: File): Promise<CargoUnit[]> {
           const lVal = parseNum(dataRow[block.lCol]);
           const wVal = parseNum(dataRow[block.wCol]);
 
-          if (!Number.isNaN(lVal) && !Number.isNaN(wVal) && lVal > 0 && wVal > 0) {
+          if (!Number.isNaN(lVal) && !Number.isNaN(wVal) && lVal >= 0 && wVal >= 0) {
             const hVal = block.hCol !== -1 ? parseNum(dataRow[block.hCol]) : NaN;
             const kgVal = block.kgCol !== -1 ? parseNum(dataRow[block.kgCol]) : NaN;
             const qtyVal = block.qtyCol !== -1 ? parseNum(dataRow[block.qtyCol]) : NaN;
@@ -262,7 +262,7 @@ export async function parseConsolidadoExcel(file: File): Promise<CargoUnit[]> {
             const widthCm = cylindrical ? toCm(wVal) : toCm(wVal);
             const heightCm = cylindrical
               ? toCm(wVal)
-              : !Number.isNaN(hVal) && hVal > 0
+              : !Number.isNaN(hVal) && hVal >= 0
                 ? toCm(hVal)
                 : 100;
 

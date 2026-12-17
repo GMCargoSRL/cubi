@@ -62,6 +62,8 @@ interface ConsolidadoRow {
   stackable: boolean;
 }
 
+type TruckNumericField = 'length' | 'width' | 'height' | 'maxWeight';
+
 function parseDecimalInput(text: string): number {
   const cleaned = text.replace(',', '.').trim();
   if (!cleaned) return NaN;
@@ -70,7 +72,8 @@ function parseDecimalInput(text: string): number {
 }
 
 function formatNumberForInput(n: number): string {
-  if (!Number.isFinite(n) || n === 0) return '';
+  if (!Number.isFinite(n)) return '';
+  if (n === 0) return '0';
   return String(n).replace('.', ',');
 }
 
@@ -114,6 +117,12 @@ export default function HomePage() {
   const [sheetRows, setSheetRows] = useState<ConsolidadoRow[]>([INITIAL_EMPTY_ROW]);
   const [editingTabId, setEditingTabId] = useState<string | null>(null);
   const [editingTabTitle, setEditingTabTitle] = useState<string>('');
+  const [truckInputs, setTruckInputs] = useState<Record<TruckNumericField, string>>({
+    length: formatNumberForInput(VEHICLE_PRESETS.furgon.dimensions.length),
+    width: formatNumberForInput(VEHICLE_PRESETS.furgon.dimensions.width),
+    height: formatNumberForInput(VEHICLE_PRESETS.furgon.dimensions.height),
+    maxWeight: formatNumberForInput(VEHICLE_PRESETS.furgon.dimensions.maxWeight),
+  });
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const seqRef = useRef<number>(1);
 
@@ -152,8 +161,22 @@ export default function HomePage() {
     [tabs, activeTabId]
   );
 
+  const syncTruckInputsFromDimensions = (dims: TruckDimensions) => {
+    setTruckInputs({
+      length: formatNumberForInput(dims.length),
+      width: formatNumberForInput(dims.width),
+      height: formatNumberForInput(dims.height),
+      maxWeight: formatNumberForInput(dims.maxWeight),
+    });
+  };
+
   const updateActiveTab = (updater: (tab: TruckTab) => TruckTab) => {
     setTabs((prev) => prev.map((t) => (t.id === activeTabId ? updater(t) : t)));
+  };
+
+  const selectTab = (tab: TruckTab) => {
+    setActiveTabId(tab.id);
+    syncTruckInputsFromDimensions(tab.truck);
   };
 
   const startRenameTab = (tab: TruckTab, e?: React.MouseEvent) => {
@@ -175,16 +198,18 @@ export default function HomePage() {
   const addTab = () => {
     const nextNumber = tabs.length + 1;
     const newId = nextId('tab');
+    const nextDims = { ...VEHICLE_PRESETS.carreta.dimensions };
     const newTab: TruckTab = {
       id: newId,
       title: `Camión ${nextNumber}`,
       vehicleModel: 'carreta',
-      truck: { ...VEHICLE_PRESETS.carreta.dimensions },
+      truck: nextDims,
       units: [],
       selectedUid: null,
     };
     setTabs((prev) => [...prev, newTab]);
     setActiveTabId(newId);
+    syncTruckInputsFromDimensions(nextDims);
     setEditingTabId(newId);
     setEditingTabTitle(newTab.title);
   };
@@ -198,6 +223,7 @@ export default function HomePage() {
     if (activeTabId === tabId) {
       const nextTab = remaining[Math.max(0, idx - 1)];
       setActiveTabId(nextTab.id);
+      syncTruckInputsFromDimensions(nextTab.truck);
     }
   };
 
@@ -226,17 +252,24 @@ export default function HomePage() {
   };
 
   const handleModelChange = (nextModel: VehicleModel) => {
+    const nextDims = { ...VEHICLE_PRESETS[nextModel].dimensions };
     updateActiveTab((tab) => ({
       ...tab,
       vehicleModel: nextModel,
-      truck: { ...VEHICLE_PRESETS[nextModel].dimensions },
+      truck: nextDims,
     }));
+    syncTruckInputsFromDimensions(nextDims);
   };
 
-  const updateTruckField = (field: keyof TruckDimensions, value: number) => {
+  const handleTruckTextChange = (field: TruckNumericField, rawValue: string) => {
+    setTruckInputs((prev) => ({ ...prev, [field]: rawValue }));
+    const parsed = parseDecimalInput(rawValue);
     updateActiveTab((tab) => ({
       ...tab,
-      truck: { ...tab.truck, [field]: Number.isFinite(value) ? value : 0 },
+      truck: {
+        ...tab.truck,
+        [field]: Number.isFinite(parsed) ? parsed : 0,
+      },
     }));
   };
 
@@ -585,8 +618,16 @@ export default function HomePage() {
   return (
     <main
       onContextMenu={(e) => {
-        if (viewMode === '3d' || viewMode === '2d') {
-          e.preventDefault();
+        e.preventDefault();
+      }}
+      onMouseDown={(e) => {
+        if (e.button === 2) {
+          (window as unknown as { __rightClickDragging?: boolean }).__rightClickDragging = true;
+        }
+      }}
+      onMouseUp={(e) => {
+        if (e.button === 2) {
+          (window as unknown as { __rightClickDragging?: boolean }).__rightClickDragging = false;
         }
       }}
       className="min-h-screen bg-slate-100 p-5 text-slate-900"
@@ -609,7 +650,7 @@ export default function HomePage() {
               return (
                 <div
                   key={tab.id}
-                  onClick={() => setActiveTabId(tab.id)}
+                  onClick={() => selectTab(tab)}
                   onDoubleClick={() => startRenameTab(tab)}
                   className={`flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition ${
                     isActive ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'
@@ -774,8 +815,8 @@ export default function HomePage() {
                   <input
                     type="text"
                     inputMode="decimal"
-                    value={formatNumberForInput(activeTab.truck.length)}
-                    onChange={(e) => updateTruckField('length', parseDecimalInput(e.target.value))}
+                    value={truckInputs.length}
+                    onChange={(e) => handleTruckTextChange('length', e.target.value)}
                     className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-sm"
                   />
                 </label>
@@ -784,8 +825,8 @@ export default function HomePage() {
                   <input
                     type="text"
                     inputMode="decimal"
-                    value={formatNumberForInput(activeTab.truck.width)}
-                    onChange={(e) => updateTruckField('width', parseDecimalInput(e.target.value))}
+                    value={truckInputs.width}
+                    onChange={(e) => handleTruckTextChange('width', e.target.value)}
                     className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-sm"
                   />
                 </label>
@@ -794,8 +835,8 @@ export default function HomePage() {
                   <input
                     type="text"
                     inputMode="decimal"
-                    value={formatNumberForInput(activeTab.truck.height)}
-                    onChange={(e) => updateTruckField('height', parseDecimalInput(e.target.value))}
+                    value={truckInputs.height}
+                    onChange={(e) => handleTruckTextChange('height', e.target.value)}
                     className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-sm"
                   />
                 </label>
@@ -804,10 +845,8 @@ export default function HomePage() {
                   <input
                     type="text"
                     inputMode="decimal"
-                    value={formatNumberForInput(activeTab.truck.maxWeight)}
-                    onChange={(e) =>
-                      updateTruckField('maxWeight', parseDecimalInput(e.target.value))
-                    }
+                    value={truckInputs.maxWeight}
+                    onChange={(e) => handleTruckTextChange('maxWeight', e.target.value)}
                     className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-sm"
                   />
                 </label>
@@ -815,14 +854,7 @@ export default function HomePage() {
             </section>
           </aside>
 
-          <section
-            onMouseDown={(e) => {
-              if (e.button === 2) {
-                e.stopPropagation();
-              }
-            }}
-            className="space-y-4 lg:col-span-6"
-          >
+          <section className="space-y-4 lg:col-span-6">
             <div className="grid grid-cols-3 gap-3">
               <div className="rounded-lg border border-slate-200 bg-white p-3">
                 <p className="text-xs text-slate-500">Ocupación volumen</p>
@@ -1054,7 +1086,7 @@ export default function HomePage() {
                     Planilla de consolidado · {activeTab.title}
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Podés dejar celdas vacías y usar coma (,) para decimales. Cilíndricos usan Largo × Diámetro.
+                    Podés dejar celdas vacías, conservar el 0 y usar coma (,) para decimales. Cilíndricos usan Largo × Diámetro.
                   </p>
                 </div>
 

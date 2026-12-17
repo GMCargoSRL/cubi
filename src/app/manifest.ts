@@ -1,0 +1,25 @@
+import type { MetadataRoute } from 'next';
+
+export default function manifest(): MetadataRoute.Manifest {
+  return {
+    name: 'Planificador de Estiba — GM Cargo',
+    short_name: 'Cubímetro',
+    description: 'Planificador de estiba 2D y 3D para unidades y consolidados de GM Cargo.',
+    start_url: '/',
+    display: 'standalone',
+    background_color: '#f1f5f9',
+    theme_color: '#0f172a',
+    icons: [
+      {
+        src: '/icon-192.png',
+        sizes: '192x192',
+        type: 'image/png',
+      },
+      {
+        src: '/icon-512.png',
+        sizes: '512x512',
+        type: 'image/png',
+      },
+    ],
+  };
+}

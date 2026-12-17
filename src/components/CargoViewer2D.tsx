@@ -72,7 +72,7 @@ export default function CargoViewer2D({
   };
 
   const handleTopPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (!draggingUid) return;
+    if (!draggingUid || e.button === 2 || (e.buttons & 2) === 2) return;
     const unit = placedUnits.find((u) => u.uid === draggingUid);
     if (!unit) return;
 
@@ -83,7 +83,7 @@ export default function CargoViewer2D({
   };
 
   const handleSidePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (!draggingUid) return;
+    if (!draggingUid || e.button === 2 || (e.buttons & 2) === 2) return;
     const unit = placedUnits.find((u) => u.uid === draggingUid);
     const svg = sideSvgRef.current;
     if (!unit || !svg) return;
@@ -106,6 +106,7 @@ export default function CargoViewer2D({
 
   return (
     <div
+      onContextMenu={(e) => e.preventDefault()}
       onDragOver={handleDragOver}
       onDragLeave={() => setIsDragOver(false)}
       onDrop={handleDrop}
@@ -113,7 +114,6 @@ export default function CargoViewer2D({
         isDragOver ? 'border-blue-500 ring-2 ring-blue-200' : 'border-slate-200'
       }`}
     >
-      {/* Vista de Planta */}
       <div>
         <div className="mb-2 flex items-center justify-between text-xs font-medium uppercase tracking-wider text-slate-500">
           <span>Vista Planta (Cabina ← Frente Carga · Boca Portón →)</span>
@@ -122,13 +122,13 @@ export default function CargoViewer2D({
         <svg
           ref={topSvgRef}
           viewBox={`0 0 ${topVbWidth} ${topVbHeight}`}
+          onContextMenu={(e) => e.preventDefault()}
           onDragOver={handleDragOver}
           onDrop={handleDrop}
           onPointerMove={handleTopPointerMove}
           onPointerUp={() => setDraggingUid(null)}
           className="max-h-[255px] w-full rounded border border-slate-200 bg-slate-50 select-none"
         >
-          {/* Cabina en planta (izquierda) */}
           <rect
             x={20}
             y={padYTop + truck.width * 0.1}
@@ -151,7 +151,6 @@ export default function CargoViewer2D({
             CABINA
           </text>
 
-          {/* Indicador PORTÓN (derecha) */}
           <rect
             x={padXLeft + truck.length}
             y={padYTop}
@@ -174,7 +173,6 @@ export default function CargoViewer2D({
             PORTÓN
           </text>
 
-          {/* Caja de carga */}
           <rect
             x={padXLeft}
             y={padYTop}
@@ -185,7 +183,6 @@ export default function CargoViewer2D({
             strokeWidth={4}
           />
 
-          {/* Líneas de avance a lo largo: cada 100 cm */}
           {gridMode === 'grid' &&
             Array.from({ length: Math.floor(truck.length / STANDARD_PALLET_GRID.stepLength) }).map((_, i) => {
               const gx = padXLeft + (i + 1) * STANDARD_PALLET_GRID.stepLength;
@@ -204,7 +201,6 @@ export default function CargoViewer2D({
               );
             })}
 
-          {/* Líneas a lo ancho: cada 120 cm */}
           {gridMode === 'grid' &&
             Array.from({ length: Math.floor(truck.width / STANDARD_PALLET_GRID.stepWidth) }).map((_, i) => {
               const gz = padYTop + (i + 1) * STANDARD_PALLET_GRID.stepWidth;
@@ -223,7 +219,6 @@ export default function CargoViewer2D({
               );
             })}
 
-          {/* Referencia visual de ejes traseros en planta */}
           {rearAxlesCm.map((axCm, idx) => (
             <line
               key={`pl-axle-${idx}`}
@@ -244,7 +239,15 @@ export default function CargoViewer2D({
               <g
                 key={`top-${unit.uid}`}
                 className="cursor-grab active:cursor-grabbing"
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
                 onPointerDown={(e) => {
+                  if (e.button === 2) {
+                    e.stopPropagation();
+                    return;
+                  }
                   e.stopPropagation();
                   onSelectUnit(unit.uid);
                   setDraggingUid(unit.uid);
@@ -277,7 +280,6 @@ export default function CargoViewer2D({
         </svg>
       </div>
 
-      {/* Vista Lateral con Cabina y Ruedas */}
       <div>
         <div className="mb-2 flex items-center justify-between text-xs font-medium uppercase tracking-wider text-slate-500">
           <span>Vista Lateral (Cabina · Ejes / Ruedas · Portón)</span>
@@ -286,13 +288,13 @@ export default function CargoViewer2D({
         <svg
           ref={sideSvgRef}
           viewBox={`0 0 ${sideVbWidth} ${sideVbHeight}`}
+          onContextMenu={(e) => e.preventDefault()}
           onDragOver={handleDragOver}
           onDrop={handleDrop}
           onPointerMove={handleSidePointerMove}
           onPointerUp={() => setDraggingUid(null)}
           className="max-h-[245px] w-full rounded border border-slate-200 bg-slate-50 select-none"
         >
-          {/* Cabina en vista lateral */}
           <rect
             x={20}
             y={padYTop + truck.height - 235}
@@ -315,7 +317,6 @@ export default function CargoViewer2D({
             CABINA
           </text>
 
-          {/* Ruedas de cabina */}
           <circle
             cx={58}
             cy={padYTop + truck.height + 18}
@@ -333,7 +334,6 @@ export default function CargoViewer2D({
             strokeWidth={5}
           />
 
-          {/* Ejes y ruedas traseras */}
           {rearAxlesCm.map((axCm, idx) => (
             <circle
               key={`side-wheel-${idx}`}
@@ -346,7 +346,6 @@ export default function CargoViewer2D({
             />
           ))}
 
-          {/* Portón trasero */}
           <rect
             x={padXLeft + truck.length}
             y={padYTop}
@@ -369,7 +368,6 @@ export default function CargoViewer2D({
             PORTÓN
           </text>
 
-          {/* Caja de carga */}
           <rect
             x={padXLeft}
             y={padYTop}
@@ -404,7 +402,15 @@ export default function CargoViewer2D({
               <g
                 key={`side-${unit.uid}`}
                 className="cursor-grab active:cursor-grabbing"
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
                 onPointerDown={(e) => {
+                  if (e.button === 2) {
+                    e.stopPropagation();
+                    return;
+                  }
                   e.stopPropagation();
                   onSelectUnit(unit.uid);
                   setDraggingUid(unit.uid);
